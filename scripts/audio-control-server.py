@@ -11,9 +11,11 @@ import sys
 import threading
 import time
 import urllib.parse
+from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from string import Template
 from typing import Any
 
 HOST = os.environ.get("SLEEP_NODE_HOST", "0.0.0.0")
@@ -832,144 +834,595 @@ class ControlHandler(BaseHTTPRequestHandler):
 def control_page() -> str:
     status = current_status()
     state = status["state"].title()
-    audio_state = "found" if status["audio_file_exists"] else "missing"
+    state_slug = "".join(
+        character if character.isalnum() else "-"
+        for character in status["state"].lower()
+    ).strip("-") or "unknown"
+    audio_state = "Ready" if status["audio_file_exists"] else "Missing"
     position = status["position_text"]
-    escaped_audio_file = str(status["audio_file"]).replace("&", "&amp;").replace("<", "&lt;")
+    pid = str(status["pid"]) if status["pid"] is not None else "None"
+    play_command = " ".join(status["play_command"])
     initial_status_json = json.dumps(status, separators=(",", ":")).replace("<", "\\u003c")
 
-    return f"""<!doctype html>
+    page = Template("""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>sleep-node</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23101112'/%3E%3Cpath d='M14 38c8 0 8-12 16-12s8 12 16 12' fill='none' stroke='%235bd3c7' stroke-width='6' stroke-linecap='round'/%3E%3Ccircle cx='48' cy='20' r='5' fill='%23f2b84b'/%3E%3C/svg%3E">
   <style>
-    body {{
+    :root {
+      color-scheme: dark;
+      --bg: #101112;
+      --panel: #1c1d1f;
+      --panel-strong: #242527;
+      --text: #f6f2ea;
+      --muted: #b8b1a6;
+      --line: #383a3d;
+      --teal: #5bd3c7;
+      --amber: #f2b84b;
+      --red: #e86d5d;
+      --green: #7fc96f;
+      --shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
       margin: 0;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #111;
-      color: #f7f7f7;
-    }}
-    main {{
+      min-width: 320px;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background:
+        linear-gradient(145deg, rgba(91, 211, 199, 0.08), transparent 34%),
+        linear-gradient(315deg, rgba(242, 184, 75, 0.1), transparent 40%),
+        var(--bg);
+      color: var(--text);
+    }
+
+    main {
       display: grid;
       min-height: 100vh;
-      place-content: center;
-      padding: 24px;
-      box-sizing: border-box;
-      gap: 18px;
-    }}
-    h1 {{
-      margin: 0;
-      font-size: 2rem;
-      font-weight: 650;
-      letter-spacing: 0;
-    }}
-    p {{
-      margin: 0;
-      color: #c9c9c9;
-      overflow-wrap: anywhere;
-    }}
-    .controls {{
+      place-items: center;
+      padding: 18px;
+    }
+
+    .surface {
+      width: min(100%, 560px);
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
-      width: min(100%, 360px);
-    }}
-    button {{
-      min-height: 56px;
-      border: 1px solid #5f6368;
+      gap: 18px;
+      padding: 18px;
+      border: 1px solid var(--line);
       border-radius: 8px;
-      background: #f7f7f7;
-      color: #111;
+      background: rgba(28, 29, 31, 0.94);
+      box-shadow: var(--shadow);
+    }
+
+    .topbar,
+    .status-grid,
+    .actions,
+    .diagnostics-actions {
+      display: grid;
+      gap: 12px;
+    }
+
+    .topbar {
+      grid-template-columns: 1fr auto;
+      align-items: center;
+    }
+
+    .eyebrow {
+      margin: 0 0 4px;
+      color: var(--teal);
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2rem, 10vw, 4.8rem);
+      line-height: 0.92;
+      font-weight: 760;
+      letter-spacing: 0;
+    }
+
+    p {
+      margin: 0;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+
+    .state-pill {
+      min-width: 98px;
+      min-height: 40px;
+      display: grid;
+      place-items: center;
+      padding: 0 14px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--panel-strong);
+      color: var(--muted);
+      font-weight: 720;
+      text-transform: uppercase;
+      font-size: 0.78rem;
+      letter-spacing: 0;
+    }
+
+    .state-pill.is-playing {
+      border-color: rgba(127, 201, 111, 0.6);
+      color: var(--green);
+    }
+
+    .state-pill.is-paused {
+      border-color: rgba(242, 184, 75, 0.65);
+      color: var(--amber);
+    }
+
+    .state-pill.is-stopped {
+      border-color: rgba(232, 109, 93, 0.55);
+      color: var(--red);
+    }
+
+    .now {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel-strong);
+    }
+
+    .position {
+      display: grid;
+      gap: 6px;
+      align-content: center;
+      min-height: 128px;
+      padding: 18px;
+      border: 1px solid rgba(91, 211, 199, 0.35);
+      border-radius: 8px;
+      background:
+        linear-gradient(90deg, rgba(91, 211, 199, 0.14), transparent),
+        #151718;
+    }
+
+    .position-label {
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0;
+      text-transform: uppercase;
+    }
+
+    #position-text {
+      font-variant-numeric: tabular-nums;
+      font-size: clamp(3rem, 18vw, 5.6rem);
+      line-height: 0.95;
+      font-weight: 760;
+      letter-spacing: 0;
+    }
+
+    .status-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .metric {
+      min-height: 76px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #18191b;
+      overflow: hidden;
+    }
+
+    .metric span {
+      display: block;
+      color: var(--muted);
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0;
+      text-transform: uppercase;
+    }
+
+    .metric strong,
+    .metric code {
+      display: block;
+      margin-top: 6px;
+      color: var(--text);
+      font-size: 0.98rem;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+
+    .metric code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+      line-height: 1.35;
+    }
+
+    .actions {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    form {
+      margin: 0;
+    }
+
+    button {
+      width: 100%;
+      min-height: 58px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #efeadf;
+      color: #141414;
       font: inherit;
-      font-weight: 650;
-    }}
+      font-weight: 760;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    button:hover {
+      filter: brightness(1.04);
+    }
+
+    button:active {
+      transform: translateY(1px);
+    }
+
+    button:disabled {
+      cursor: wait;
+      opacity: 0.68;
+    }
+
+    button:focus-visible,
+    summary:focus-visible {
+      outline: 3px solid rgba(91, 211, 199, 0.7);
+      outline-offset: 3px;
+    }
+
+    button.primary {
+      border-color: rgba(91, 211, 199, 0.7);
+      background: var(--teal);
+      color: #081211;
+    }
+
+    button.danger {
+      border-color: rgba(232, 109, 93, 0.65);
+      background: #2a1b19;
+      color: #ffd8d3;
+    }
+
+    button.secondary {
+      background: #242527;
+      color: var(--text);
+    }
+
+    .message {
+      display: none;
+      min-height: 42px;
+      padding: 11px 12px;
+      border: 1px solid rgba(242, 184, 75, 0.5);
+      border-radius: 8px;
+      background: rgba(242, 184, 75, 0.12);
+      color: #ffe0a0;
+      overflow-wrap: anywhere;
+    }
+
+    .message.is-visible {
+      display: block;
+    }
+
+    details {
+      border-top: 1px solid var(--line);
+      padding-top: 4px;
+    }
+
+    summary {
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      color: var(--muted);
+      cursor: pointer;
+      font-weight: 720;
+    }
+
+    .diagnostics-actions {
+      grid-template-columns: 160px 1fr;
+      align-items: center;
+      margin: 4px 0 12px;
+    }
+
+    pre {
+      max-height: 320px;
+      overflow: auto;
+      margin: 0;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #111213;
+      color: #d9d3ca;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    @media (max-width: 520px) {
+      main {
+        align-items: stretch;
+        padding: 10px;
+      }
+
+      .surface {
+        min-height: calc(100vh - 20px);
+        align-content: start;
+      }
+
+      .topbar {
+        grid-template-columns: 1fr;
+      }
+
+      .state-pill {
+        justify-self: start;
+      }
+
+      .status-grid,
+      .actions,
+      .diagnostics-actions {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .actions button {
+        min-height: 64px;
+      }
+    }
   </style>
 </head>
 <body>
   <main>
-    <h1>sleep-node</h1>
-    <p>Status: <span id="status-text">{state}</span></p>
-    <p>Position: <span id="position-text">{position}</span></p>
-    <div class="controls">
-      <form method="post" action="/start"><button type="submit">Start</button></form>
-      <form method="post" action="/stop"><button type="submit">Stop</button></form>
-      <form method="post" action="/restart"><button type="submit">Restart</button></form>
-      <form method="post" action="/toggle"><button type="submit">Play/Pause</button></form>
-    </div>
-    <p>Audio: <span id="audio-text">{audio_state}</span></p>
-    <p id="audio-file">{escaped_audio_file}</p>
+    <section class="surface" aria-label="sleep-node audio controls">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">sleep-node</p>
+          <h1>Bedside Sound</h1>
+        </div>
+        <div id="state-pill" class="state-pill is-$state_slug">
+          <span id="status-text">$state</span>
+        </div>
+      </header>
+
+      <section class="now" aria-live="polite">
+        <div class="position">
+          <span class="position-label">Elapsed</span>
+          <span id="position-text">$position</span>
+        </div>
+
+        <div class="status-grid">
+          <div class="metric">
+            <span>Audio</span>
+            <strong id="audio-text">$audio_state</strong>
+          </div>
+          <div class="metric">
+            <span>Process</span>
+            <strong id="pid-text">$pid</strong>
+          </div>
+          <div class="metric">
+            <span>Control URL</span>
+            <code id="control-url">$control_url</code>
+          </div>
+          <div class="metric">
+            <span>Player</span>
+            <code id="command-text">$play_command</code>
+          </div>
+        </div>
+      </section>
+
+      <form class="actions" method="post" action="/toggle">
+        <button class="primary" id="toggle-button" type="submit" formaction="/toggle">Play / Pause</button>
+        <button class="secondary" type="submit" formaction="/start">Start</button>
+        <button class="secondary" type="submit" formaction="/restart">Restart</button>
+        <button class="danger" type="submit" formaction="/stop">Stop</button>
+      </form>
+
+      <div class="message" id="message" role="status"></div>
+
+      <details>
+        <summary>Diagnostics</summary>
+        <div class="diagnostics-actions">
+          <button class="secondary" id="diagnostics-refresh" type="button">Refresh</button>
+          <p id="audio-file">$audio_file</p>
+        </div>
+        <pre id="diagnostics-output">Open diagnostics to load runtime details.</pre>
+      </details>
+    </section>
   </main>
   <script>
     const statusText = document.getElementById("status-text");
+    const statePill = document.getElementById("state-pill");
     const positionText = document.getElementById("position-text");
     const audioText = document.getElementById("audio-text");
+    const pidText = document.getElementById("pid-text");
+    const controlUrl = document.getElementById("control-url");
+    const commandText = document.getElementById("command-text");
     const audioFile = document.getElementById("audio-file");
-    let currentStatus = {initial_status_json};
+    const message = document.getElementById("message");
+    const toggleButton = document.getElementById("toggle-button");
+    const actions = document.querySelector(".actions");
+    const actionButtons = Array.from(actions.querySelectorAll("button"));
+    const diagnosticsDetails = document.querySelector("details");
+    const diagnosticsOutput = document.getElementById("diagnostics-output");
+    const diagnosticsRefresh = document.getElementById("diagnostics-refresh");
+    let currentStatus = $initial_status_json;
+    let messageTimer = 0;
 
-    function titleCase(value) {{
+    function titleCase(value) {
       return value ? value.charAt(0).toUpperCase() + value.slice(1) : "Unknown";
-    }}
+    }
 
-    function formatPosition(seconds) {{
+    function stateClass(value) {
+      let slug = String(value || "unknown").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      while (slug.startsWith("-")) {
+        slug = slug.slice(1);
+      }
+      while (slug.endsWith("-")) {
+        slug = slug.slice(0, -1);
+      }
+      return "is-" + (slug || "unknown");
+    }
+
+    function formatPosition(seconds) {
       const totalSeconds = Math.max(0, Math.floor(seconds || 0));
       const hours = Math.floor(totalSeconds / 3600);
       const minutes = Math.floor((totalSeconds % 3600) / 60);
       const remainingSeconds = totalSeconds % 60;
-      return `${{hours}}:${{String(minutes).padStart(2, "0")}}:${{String(remainingSeconds).padStart(2, "0")}}`;
-    }}
+      return String(hours) + ":" + String(minutes).padStart(2, "0") + ":" + String(remainingSeconds).padStart(2, "0");
+    }
 
-    function currentPositionSeconds() {{
-      if (!currentStatus) {{
+    function currentPositionSeconds() {
+      if (!currentStatus) {
         return 0;
-      }}
+      }
 
       const basePosition = Number(currentStatus.position_seconds || 0);
-      if (currentStatus.state !== "playing") {{
+      if (currentStatus.state !== "playing") {
         return basePosition;
-      }}
+      }
 
       const updatedAt = Number(currentStatus.position_updated_at || Date.now() / 1000);
       return basePosition + Math.max(0, Date.now() / 1000 - updatedAt);
-    }}
+    }
 
-    function updatePosition() {{
+    function updatePosition() {
       positionText.textContent = formatPosition(currentPositionSeconds());
-    }}
+    }
 
-    function applyStatus(status) {{
+    function showMessage(text, isError) {
+      window.clearTimeout(messageTimer);
+      message.textContent = text;
+      message.classList.add("is-visible");
+      message.style.borderColor = isError ? "rgba(232, 109, 93, 0.65)" : "rgba(242, 184, 75, 0.5)";
+      message.style.color = isError ? "#ffd8d3" : "#ffe0a0";
+      messageTimer = window.setTimeout(() => {
+        message.classList.remove("is-visible");
+      }, 4500);
+    }
+
+    function applyStatus(status) {
       currentStatus = status;
-      statusText.textContent = titleCase(status.state || "unknown");
-      audioText.textContent = status.audio_file_exists ? "found" : "missing";
+      const state = status.state || "unknown";
+      statusText.textContent = titleCase(state);
+      statePill.className = "state-pill " + stateClass(state);
+      audioText.textContent = status.audio_file_exists ? "Ready" : "Missing";
+      pidText.textContent = status.pid || "None";
+      controlUrl.textContent = status.control_url || "";
+      commandText.textContent = (status.play_command || []).join(" ");
       audioFile.textContent = status.audio_file || "";
+      toggleButton.textContent = status.state === "playing" ? "Pause" : "Play";
       updatePosition();
-    }}
+    }
 
-    async function refreshStatus() {{
-      const response = await fetch("/status", {{ cache: "no-store" }});
-      if (response.ok) {{
+    async function refreshStatus() {
+      const response = await fetch("/status", { cache: "no-store" });
+      if (response.ok) {
         applyStatus(await response.json());
-      }}
-    }}
+      }
+    }
 
-    if ("EventSource" in window) {{
+    async function runAction(action) {
+      const previousText = toggleButton.textContent;
+      actionButtons.forEach((button) => {
+        button.disabled = true;
+      });
+
+      try {
+        const response = await fetch(action, {
+          method: "POST",
+          headers: { "Accept": "application/json" },
+          cache: "no-store",
+        });
+        const payload = await response.json();
+
+        if (!response.ok || payload.ok === false) {
+          showMessage(payload.error || "Command failed", true);
+        } else if (payload.state) {
+          showMessage(titleCase(String(payload.state).replace(/_/g, " ")), false);
+        }
+
+        await refreshStatus();
+      } catch (error) {
+        showMessage("Could not reach sleep-node controls.", true);
+      } finally {
+        actionButtons.forEach((button) => {
+          button.disabled = false;
+        });
+        if (!currentStatus) {
+          toggleButton.textContent = previousText;
+        }
+      }
+    }
+
+    async function refreshDiagnostics() {
+      diagnosticsOutput.textContent = "Loading diagnostics...";
+
+      try {
+        const response = await fetch("/diagnostics", { cache: "no-store" });
+        const payload = await response.json();
+        diagnosticsOutput.textContent = JSON.stringify(payload, null, 2);
+      } catch (error) {
+        diagnosticsOutput.textContent = "Could not load diagnostics.";
+      }
+    }
+
+    actions.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const submitter = event.submitter;
+      const action = submitter ? submitter.getAttribute("formaction") : actions.getAttribute("action");
+      runAction(action || "/toggle");
+    });
+
+    diagnosticsDetails.addEventListener("toggle", () => {
+      if (diagnosticsDetails.open && diagnosticsOutput.textContent.startsWith("Open diagnostics")) {
+        refreshDiagnostics();
+      }
+    });
+
+    diagnosticsRefresh.addEventListener("click", refreshDiagnostics);
+
+    if ("EventSource" in window) {
       const events = new EventSource("/events");
-      events.addEventListener("status", (event) => {{
+      events.addEventListener("status", (event) => {
         applyStatus(JSON.parse(event.data));
-      }});
-    }}
+      });
+    }
 
     applyStatus(currentStatus);
 
-    setInterval(() => {{
-      refreshStatus().catch(() => {{}});
-    }}, 15000);
+    setInterval(() => {
+      refreshStatus().catch(() => {});
+    }, 15000);
 
     setInterval(updatePosition, 1000);
   </script>
 </body>
 </html>
-"""
+""")
+
+    return page.substitute(
+        audio_file=escape(str(status["audio_file"])),
+        audio_state=escape(audio_state),
+        control_url=escape(str(status["control_url"])),
+        initial_status_json=initial_status_json,
+        pid=escape(pid),
+        play_command=escape(play_command),
+        position=escape(position),
+        state=escape(state),
+        state_slug=escape(state_slug),
+    )
 
 
 def main() -> int:
