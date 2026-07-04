@@ -1,0 +1,18 @@
+[Unit]
+Description=sleep-node speaker connection watchdog
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=simple
+Group=@SLEEP_NODE_GROUP@
+EnvironmentFile=/etc/default/sleep-node
+Environment=HOME=@SLEEP_NODE_HOME@
+ExecStart=@SLEEP_NODE_REPO_DIR@/scripts/speaker-watchdog.sh
+RuntimeDirectory=sleep-node
+RuntimeDirectoryMode=0775
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+[Unit]
+Description=sleep-node local audio control server
+After=network-online.target bluetooth.service sound.target
+Wants=network-online.target bluetooth.service
+
+[Service]
+Type=simple
+User=@SLEEP_NODE_USER@
+WorkingDirectory=@SLEEP_NODE_REPO_DIR@
+EnvironmentFile=/etc/default/sleep-node
+Environment=HOME=@SLEEP_NODE_HOME@
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=XDG_RUNTIME_DIR=/run/user/@SLEEP_NODE_UID@
+Environment=PULSE_SERVER=unix:/run/user/@SLEEP_NODE_UID@/pulse/native
+ExecStart=@SLEEP_NODE_REPO_DIR@/scripts/audio-control-server.py
+LogsDirectory=sleep-node
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+[Unit]
+Description=sleep-node Bluetooth speaker button listener
+After=bluetooth.service audio-control.service
+Wants=bluetooth.service audio-control.service
+Requires=audio-control.service
+
+[Service]
+Type=simple
+User=@SLEEP_NODE_USER@
+SupplementaryGroups=input
+WorkingDirectory=@SLEEP_NODE_REPO_DIR@
+EnvironmentFile=/etc/default/sleep-node
+Environment=HOME=@SLEEP_NODE_HOME@
+Environment=SLEEP_NODE_AUDIO_CONTROL_URL=http://127.0.0.1:@SLEEP_NODE_PORT@
+ExecStart=@SLEEP_NODE_REPO_DIR@/scripts/bt-pause-listener.py
+NoNewPrivileges=true
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

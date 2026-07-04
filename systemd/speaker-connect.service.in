@@ -1,0 +1,13 @@
+[Unit]
+Description=sleep-node speaker connection on boot
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/default/sleep-node
+Environment=HOME=@SLEEP_NODE_HOME@
+ExecStart=@SLEEP_NODE_REPO_DIR@/scripts/boot-connect-speaker.sh
+
+[Install]
+WantedBy=multi-user.target
